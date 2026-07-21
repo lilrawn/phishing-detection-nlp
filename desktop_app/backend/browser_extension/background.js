@@ -151,7 +151,9 @@ if (!initialized) {
         }
     });
 
-    // Notify desktop app via HTTP
+    // Notify desktop app via HTTP. For scan_email requests, relays the
+    // prediction result back to the originating tab once it arrives --
+    // the desktop app responds synchronously with the scored result.
     function notifyDesktopApp(data) {
         console.log('📤 Sending to desktop app:', data.type);
         fetch(`${desktopAppUrl}/api/notification`, {
@@ -162,10 +164,19 @@ if (!initialized) {
             body: JSON.stringify(data)
         })
         .then(response => {
-            if (response.ok) {
-                console.log('✅ Sent successfully');
-            } else {
+            if (!response.ok) {
                 console.log('❌ Send failed:', response.status);
+                return null;
+            }
+            console.log('✅ Sent successfully');
+            return response.json();
+        })
+        .then(responseData => {
+            if (responseData && responseData.result && data.type === 'scan_email' && data.tabId != null) {
+                chrome.tabs.sendMessage(data.tabId, {
+                    type: 'scan_result',
+                    result: responseData.result
+                }).catch(err => console.log('Could not relay scan result to tab:', err));
             }
         })
         .catch(error => {

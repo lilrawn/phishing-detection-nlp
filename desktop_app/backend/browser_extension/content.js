@@ -108,33 +108,71 @@ if (typeof window.phishingDetectorLoaded === 'undefined') {
                 const emailId = getEmailId();
                 if (emailId && emailId !== currentEmailId) {
                     currentEmailId = emailId;
-                    extractAndScanEmail();
+                    // Gmail is a heavy SPA -- the thread container and its
+                    // ID often appear in the DOM before the message body
+                    // has actually rendered, so an immediate extraction
+                    // attempt can see an empty body. Retry with backoff
+                    // instead of extracting exactly once.
+                    attemptExtraction(emailId, 0);
                 }
             }
         });
-        
+
         observer.observe(document.body, {
             childList: true,
             subtree: true
         });
     }
 
+    const EXTRACTION_RETRY_DELAYS_MS = [150, 300, 600, 1000, 1500];
+
+    function attemptExtraction(emailId, attempt) {
+        // The user may have navigated to a different email while we were
+        // waiting to retry -- abandon this attempt rather than scanning
+        // stale content under the wrong email ID.
+        if (emailId !== currentEmailId) return;
+
+        const email = extractEmailContent();
+        if (email.body) {
+            extractAndScanEmail(email);
+            return;
+        }
+
+        if (attempt < EXTRACTION_RETRY_DELAYS_MS.length) {
+            setTimeout(
+                () => attemptExtraction(emailId, attempt + 1),
+                EXTRACTION_RETRY_DELAYS_MS[attempt]
+            );
+        } else {
+            console.log('⚠️ Phishing Detector: gave up extracting email body for', emailId,
+                        '-- Gmail DOM selectors may need updating');
+        }
+    }
+
     function getEmailId() {
-        const emailContainer = document.querySelector('[data-legacy-thread-id]') ||
-                              document.querySelector('[data-message-id]') ||
-                              document.querySelector('[data-thread-id]');
-        
-        if (emailContainer) {
-            return emailContainer.getAttribute('data-legacy-thread-id') ||
-                   emailContainer.getAttribute('data-message-id') ||
-                   emailContainer.getAttribute('data-thread-id');
+        // data-legacy-thread-id is present on several elements in the DOM
+        // (including hidden/collapsed ones in the thread list) -- per
+        // gmail.js (an actively-maintained Gmail DOM library), only the H2
+        // that's the visible header of the currently-open email carries
+        // this attribute on an <h2>, so scoping to h2[...] avoids picking
+        // up a stale id from an unrelated element.
+        const header = document.querySelector('h2[data-legacy-thread-id]') ||
+                      document.querySelector('h2[data-thread-perm-id]');
+        if (header) {
+            return header.getAttribute('data-legacy-thread-id') ||
+                   header.getAttribute('data-thread-perm-id');
         }
-        
+
+        // Fall back to the URL hash. Gmail uses '#inbox/<id>' in the inbox
+        // but a different first segment ('#sent/', '#all/', '#label/X/',
+        // '#search/.../', a numeric view id, etc.) in every other view, so
+        // match the trailing id generically instead of hardcoding 'inbox'.
         const hash = window.location.hash;
-        if (hash && hash.includes('#inbox/')) {
-            return hash.split('#inbox/')[1];
+        const match = hash && hash.match(/#[^/]+\/([^/]+)$/);
+        if (match) {
+            return match[1];
         }
-        
+
         return null;
     }
 
@@ -145,8 +183,9 @@ if (typeof window.phishingDetectorLoaded === 'undefined') {
             body: '',
             links: []
         };
-        
-        const senderElement = document.querySelector('[email]') ||
+
+        const senderElement = document.querySelector('span[email].gD') ||
+                             document.querySelector('.gD[email]') ||
                              document.querySelector('.gD') ||
                              document.querySelector('[data-hovercard-id]');
         if (senderElement) {
@@ -154,20 +193,40 @@ if (typeof window.phishingDetectorLoaded === 'undefined') {
                           senderElement.getAttribute('data-hovercard-id') ||
                           senderElement.textContent;
         }
-        
-        const subjectElement = document.querySelector('h2[data-thread-perm-id]') ||
-                              document.querySelector('.ha') ||
-                              document.querySelector('[data-subject]');
+
+        const subjectElement = document.querySelector('h2.hP') ||
+                              document.querySelector('.hP') ||
+                              document.querySelector('h2[data-thread-perm-id]');
         if (subjectElement) {
             email.subject = subjectElement.textContent;
         }
-        
-        const bodyElement = document.querySelector('.a3s') ||
-                           document.querySelector('[role="listitem"]') ||
-                           document.querySelector('.ii');
-        if (bodyElement) {
+
+        // The message body lives inside a '.ii.gt' wrapper (one per message
+        // in the thread -- older/collapsed messages have their own, mostly
+        // empty-looking ones), with the actual text in a nested 'div.a3s'.
+        // Querying '.a3s' page-wide without that wrapper scope risks
+        // matching the wrong message. The currently-open message's wrapper
+        // is the one that's actually laid out (has non-zero size);
+        // collapsed ones are display:none.
+        const wrappers = document.querySelectorAll('.ii.gt');
+        let bodyElement = null;
+        for (let i = wrappers.length - 1; i >= 0; i--) {
+            if (wrappers[i].offsetParent !== null) {
+                bodyElement = wrappers[i].querySelector('div.a3s.aXjCH') ||
+                             wrappers[i].querySelector('div.a3s');
+                if (bodyElement) break;
+            }
+        }
+        if (!bodyElement) {
+            // Fall back to page-wide search if the '.ii.gt' scoping above
+            // found nothing (e.g. Gmail changed the wrapper class) -- last
+            // resort, may grab the wrong message in a multi-message thread.
+            bodyElement = document.querySelector('div.a3s.aXjCH') ||
+                        document.querySelector('.a3s');
+        }
+        if (bodyElement && (bodyElement.innerText || bodyElement.textContent || '').trim()) {
             email.body = bodyElement.innerText || bodyElement.textContent;
-            
+
             const links = bodyElement.querySelectorAll('a');
             links.forEach(link => {
                 if (link.href && !link.href.startsWith('#')) {
@@ -178,14 +237,11 @@ if (typeof window.phishingDetectorLoaded === 'undefined') {
                 }
             });
         }
-        
+
         return email;
     }
 
-    function extractAndScanEmail() {
-        const email = extractEmailContent();
-        if (!email.body) return;
-        
+    function extractAndScanEmail(email) {
         console.log('📧 Email detected:', email.subject);
         
         const emailContent = `From: ${email.sender}
@@ -283,7 +339,7 @@ ${email.links.map(l => `- ${l.url}`).join('\n')}`;
             color = '#f44336';
             icon = '🔴';
             message = '⚠️ PHISHING DETECTED';
-        } else if (result.total_confidence > 50) {
+        } else if (result.confidence > 50) {
             color = '#ff9800';
             icon = '🟡';
             message = '⚠️ SUSPICIOUS EMAIL';
@@ -327,7 +383,7 @@ ${email.links.map(l => `- ${l.url}`).join('\n')}`;
             margin-bottom: 10px;
             opacity: 0.9;
         `;
-        confidence.textContent = `Confidence: ${result.total_confidence.toFixed(1)}%`;
+        confidence.textContent = `Confidence: ${(result.confidence || 0).toFixed(1)}%`;
         
         // Reasons
         const reasons = document.createElement('div');
