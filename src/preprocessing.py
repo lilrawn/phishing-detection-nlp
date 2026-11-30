@@ -5,7 +5,6 @@ import re
 import pandas as pd
 import numpy as np
 import nltk
-import spacy
 from bs4 import BeautifulSoup
 import sys
 import os
@@ -15,13 +14,24 @@ import ssl
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import URGENT_KEYWORDS
 
-# Fix SSL certificate issue for NLTK downloads
-try:
-    _create_unverified_https_context = ssl._create_unverified_context
-except AttributeError:
-    pass
-else:
-    ssl._create_default_https_context = _create_unverified_https_context
+# NLTK downloads its data over HTTPS. Some Python installs (notably the
+# python.org builds on macOS) ship without a CA bundle, so certificate
+# checks fail. The old fix here switched verification OFF for the whole
+# process, which let any network attacker impersonate any HTTPS server.
+# Instead, when Python has no usable CA store, point it at certifi's bundle
+# (installed as a dependency of requests) and keep verification ON.
+def _use_certifi_if_no_system_ca():
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile or paths.capath:
+        return  # the system CA store is usable
+    try:
+        import certifi
+    except ImportError:
+        return
+    if os.path.exists(certifi.where()):
+        os.environ.setdefault('SSL_CERT_FILE', certifi.where())
+
+_use_certifi_if_no_system_ca()
 
 # Set NLTK data path. In a PyInstaller bundle, data added via `datas` is
 # extracted to sys._MEIPASS at runtime, not to the user's home directory --
@@ -88,49 +98,11 @@ except Exception as e:
     LEMMATIZER_AVAILABLE = False
     print(f"⚠️ NLTK lemmatizer not available: {e}")
 
-# Load spaCy model (small model for efficiency)
-def load_spacy_model():
-    """Load spaCy model with fallback"""
-    try:
-        nlp = spacy.load('en_core_web_sm')
-        print("✅ spaCy model loaded")
-        return nlp
-    except Exception as e:
-        if getattr(sys, 'frozen', False):
-            # spacy.load('en_core_web_sm') resolves the model via Python
-            # package metadata (importlib.metadata), which doesn't reliably
-            # survive PyInstaller bundling even though the model's data
-            # files are present (collect_data_files('en_core_web_sm') in
-            # the installer scripts puts them at
-            # {_MEIPASS}/en_core_web_sm/en_core_web_sm-<version>/). Try
-            # loading from that path directly before giving up.
-            try:
-                model_root = os.path.join(sys._MEIPASS, 'en_core_web_sm')
-                versioned_dirs = [d for d in os.listdir(model_root) if d.startswith('en_core_web_sm-')]
-                if not versioned_dirs:
-                    raise FileNotFoundError(f"no versioned model dir under {model_root}")
-                nlp = spacy.load(os.path.join(model_root, versioned_dirs[0]))
-                print("✅ spaCy model loaded from bundled path")
-                return nlp
-            except Exception as path_error:
-                print(f"⚠️ spaCy model not available in this build: {e} / {path_error}")
-                # sys.executable inside a PyInstaller bundle is this app, not
-                # a real Python interpreter -- `sys.executable -m spacy
-                # download` would just relaunch the app itself, recursively,
-                # so don't attempt the download fallback below when frozen.
-                return None
-
-        print("⚠️ spaCy model not found, attempting to download...")
-        try:
-            os.system(f'{sys.executable} -m spacy download en_core_web_sm --quiet')
-            nlp = spacy.load('en_core_web_sm')
-            print("✅ spaCy model downloaded and loaded")
-            return nlp
-        except Exception as e:
-            print(f"⚠️ Could not load spaCy model: {e}")
-            return None
-
-nlp = load_spacy_model()
+# spaCy used to be loaded here on import (and downloaded with os.system if
+# missing), but nothing ever used it: lemmatisation is done by NLTK's
+# WordNetLemmatizer below. Loading it only slowed start-up, so it's gone.
+# Switching lemmatisation to spaCy would change the features the saved
+# model was trained on, so that would need a full retrain.
 
 class TextPreprocessor:
     """
@@ -157,8 +129,7 @@ class TextPreprocessor:
             self.lemmatizer = None
         
         self.urgent_keywords = URGENT_KEYWORDS
-        self.use_spacy = nlp is not None
-        
+
     def clean_html(self, text):
         """
         Remove HTML tags from text

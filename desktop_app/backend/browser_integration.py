@@ -17,6 +17,50 @@ from src.predictor import PhishingPredictor
 from src.database import db
 from .permission_manager import PermissionManager
 
+# Who may talk to the local API on port 9877.
+#
+# Only the browser extension's background script calls this server, and
+# browsers label those requests with an extension Origin
+# (chrome-extension://<id> for Chrome/Edge/Brave, moz-extension://<uuid> for
+# Firefox). Ordinary web pages can't fake the Origin header, so rejecting
+# every other Origin stops a malicious website from POSTing fake scans into
+# the dashboard and database. CORS alone wouldn't: it only hides the
+# *response* from the page, while the request itself still runs.
+#
+# Requests with no Origin at all come from local non-browser clients (the
+# dashboard's own `requests` calls, curl), which already run on this
+# machine, so they're allowed. Browsers always send Origin on POST, and send
+# "null" from sandboxed frames and file:// pages, so "null" is rejected.
+ALLOWED_ORIGIN_PREFIXES = ('chrome-extension://', 'moz-extension://')
+
+# The Host header must name this machine. This blocks DNS-rebinding, where
+# an attacker's domain is re-pointed at 127.0.0.1 so a page on it becomes
+# "same-origin" with this server.
+ALLOWED_HOSTS = {'localhost', '127.0.0.1', '[::1]'}
+
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MB is far more than any email body
+
+
+def origin_allowed(origin):
+    if origin is None:
+        return True
+    return origin.startswith(ALLOWED_ORIGIN_PREFIXES)
+
+
+def host_allowed(host):
+    if not host:
+        return True  # HTTP/1.0 clients may omit Host; browsers never do
+    host = host.strip().lower()
+    if host.startswith('['):  # IPv6 literal, e.g. [::1]:9877
+        end = host.find(']')
+        hostname, rest = host[:end + 1], host[end + 1:]
+        if rest and not rest.startswith(':'):
+            return False  # junk after the bracket, e.g. "[::1]evil"
+    else:
+        hostname = host.split(':', 1)[0]
+    return hostname in ALLOWED_HOSTS
+
+
 class BrowserIntegrationServer:
     def __init__(self, callback=None):
         self.callback = callback
@@ -46,21 +90,48 @@ class BrowserIntegrationServer:
     def start_http_server(self):
         class Handler(http.server.BaseHTTPRequestHandler):
             def _send_cors_headers(self):
-                self.send_header('Access-Control-Allow-Origin', '*')
+                # Echo back only an allowed extension origin, never '*'.
+                origin = self.headers.get('Origin')
+                if origin and origin_allowed(origin):
+                    self.send_header('Access-Control-Allow-Origin', origin)
+                    self.send_header('Vary', 'Origin')
                 self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
                 self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With')
                 self.send_header('Access-Control-Max-Age', '86400')
-            
+
+            def _reject_untrusted(self):
+                """Send 403 and return True unless the request comes from
+                the extension or a local non-browser client."""
+                origin = self.headers.get('Origin')
+                host = self.headers.get('Host')
+                if origin_allowed(origin) and host_allowed(host):
+                    return False
+                print(f"⛔ Rejected request to {self.path} (Origin: {origin}, Host: {host})")
+                self.send_response(403)
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"error":"Forbidden"}')
+                return True
+
             def do_OPTIONS(self):
+                if self._reject_untrusted():
+                    return
                 self.send_response(200)
                 self._send_cors_headers()
                 self.end_headers()
-            
+
             def do_POST(self):
+                if self._reject_untrusted():
+                    return
                 if self.path == '/api/notification':
                     try:
                         content_length = int(self.headers.get('Content-Length', 0))
-                        if content_length > 0:
+                        if content_length > MAX_BODY_BYTES:
+                            self.send_response(413)
+                            self._send_cors_headers()
+                            self.end_headers()
+                            self.wfile.write(b'{"error":"Request too large"}')
+                        elif content_length > 0:
                             post_data = self.rfile.read(content_length)
                             message = json.loads(post_data.decode())
 
@@ -90,7 +161,7 @@ class BrowserIntegrationServer:
                         self.send_response(500)
                         self._send_cors_headers()
                         self.end_headers()
-                        self.wfile.write(f'{{"error":"{str(e)}"}}'.encode())
+                        self.wfile.write(json.dumps({'error': str(e)}).encode())
                 else:
                     self.send_response(404)
                     self._send_cors_headers()
@@ -98,6 +169,8 @@ class BrowserIntegrationServer:
                     self.wfile.write(b'{"error":"Not found"}')
             
             def do_GET(self):
+                if self._reject_untrusted():
+                    return
                 try:
                     if self.path == '/api/health':
                         response = {
@@ -133,7 +206,7 @@ class BrowserIntegrationServer:
                         self.send_response(500)
                         self._send_cors_headers()
                         self.end_headers()
-                        self.wfile.write(f'{{"error":"{str(e)}"}}'.encode())
+                        self.wfile.write(json.dumps({'error': str(e)}).encode())
                     except:
                         pass
             

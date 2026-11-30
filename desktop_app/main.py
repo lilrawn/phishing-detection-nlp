@@ -32,7 +32,8 @@ if not os.environ.get('GEMINI_API_KEY'):
         print(f"⚠️ Could not load saved Gemini API key: {e}")
 
 # Importing the predictor below (directly, or transitively via the backend
-# modules) already patches SSL and downloads NLTK data as a side effect --
+# modules) already sets up HTTPS certificates (verification stays on) and
+# downloads NLTK data as a side effect --
 # see src/preprocessing.py -- so this file doesn't need its own copy.
 
 # Try to import browser integration (optional)

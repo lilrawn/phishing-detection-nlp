@@ -189,36 +189,51 @@ class EmailDatabase:
             # Average confidence
             avg_conf = pd.read_sql("SELECT AVG(confidence) as avg_confidence FROM emails", conn).iloc[0]['avg_confidence']
 
+            # Real-world accuracy: of the emails a user has confirmed or
+            # corrected, how many did the model get right?
+            reviewed = pd.read_sql("""
+                SELECT COUNT(*) as reviewed,
+                       COALESCE(SUM(CASE WHEN corrected_label = predicted_label THEN 1 ELSE 0 END), 0)
+                           as reviewed_correct
+                FROM emails
+                WHERE corrected_label IS NOT NULL
+            """, conn).iloc[0]
+
             return {
                 'total_emails': total,
                 'phishing': int(by_label['phishing'] or 0),
                 'legitimate': int(by_label['legitimate'] or 0),
                 'by_source': by_source.to_dict('records'),
-                'avg_confidence': float(avg_conf or 0)
+                'avg_confidence': float(avg_conf or 0),
+                'reviewed': int(reviewed['reviewed']),
+                'reviewed_correct': int(reviewed['reviewed_correct'])
             }
         finally:
             conn.close()
 
     def export_for_training(self, limit=1000):
         """
-        Export emails for retraining, preferring the user-corrected label
-        (emails.corrected_label, set via correct_prediction()) over the
-        model's own predicted_label wherever a correction exists -- the
-        whole point of the feedback loop is that a corrected mistake
-        shouldn't be re-taught to the next model as if it were right.
+        Export emails a user has confirmed or corrected
+        (emails.corrected_label, set via correct_prediction()), labelled
+        with that human answer.
+
+        Emails nobody reviewed are left out. They used to be exported
+        labelled with the model's own prediction (nothing sets
+        emails.label, so the old `label IS NULL` filter matched every
+        scan), which made each retrain re-learn the previous model's
+        mistakes -- e.g. a false positive went back in as "phishing".
         """
         conn = sqlite3.connect(self.db_path)
         try:
             return pd.read_sql("""
                 SELECT email_text,
                        CASE
-                           WHEN COALESCE(corrected_label, predicted_label) = 'PHISHING' THEN 'phishing'
+                           WHEN corrected_label = 'PHISHING' THEN 'phishing'
                            ELSE 'legitimate'
                        END as label,
-                       corrected_label IS NOT NULL as is_user_corrected
+                       1 as is_user_corrected
                 FROM emails
-                WHERE label IS NULL           -- not one of the original statically-labeled samples
-                   OR corrected_label IS NOT NULL  -- unless a user has since corrected it
+                WHERE corrected_label IN ('PHISHING', 'LEGITIMATE')
                 ORDER BY created_at DESC
                 LIMIT ?
             """, conn, params=(limit,))

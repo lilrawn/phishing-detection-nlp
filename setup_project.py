@@ -10,15 +10,22 @@ import subprocess
 import ssl
 
 def fix_ssl():
-    """Fix SSL certificate issues"""
-    print("🔧 Fixing SSL certificate issues...")
+    """Make HTTPS certificate checks work without turning them off"""
+    print("🔧 Checking HTTPS certificate setup...")
+    paths = ssl.get_default_verify_paths()
+    if paths.cafile or paths.capath:
+        print("✅ System CA certificates found")
+        return
+    # No CA bundle (common with python.org builds on macOS): use certifi's.
     try:
-        _create_unverified_https_context = ssl._create_unverified_context
-    except AttributeError:
-        pass
-    else:
-        ssl._create_default_https_context = _create_unverified_https_context
-    print("✅ SSL fix applied")
+        import certifi
+    except ImportError:
+        print("⚠️ No CA bundle found. Run: pip install certifi "
+              "(or on macOS, 'Install Certificates.command' in your Python folder)")
+        return
+    if os.path.exists(certifi.where()):
+        os.environ.setdefault('SSL_CERT_FILE', certifi.where())
+        print("✅ Using certifi's CA bundle (verification stays on)")
 
 def download_nltk_data():
     """Download required NLTK data"""

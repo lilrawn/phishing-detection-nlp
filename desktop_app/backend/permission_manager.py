@@ -9,7 +9,26 @@ import ctypes
 from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, simpledialog
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
+
+# Where the encryption key for saved passwords/API keys lives. It used to be
+# a plain file next to config.json, so anyone who could read config.json
+# could usually read the key too -- that's obfuscation, not protection.
+# The OS keyring (Windows Credential Manager, macOS Keychain, Linux Secret
+# Service) stores it encrypted under the user's login instead. If no
+# keyring is available (e.g. a headless Linux box), the old key file is
+# still used, so nothing breaks.
+KEYRING_SERVICE = 'PhishingDetector'
+KEYRING_USERNAME = 'credential-encryption-key'
+
+
+def _keyring_module():
+    try:
+        import keyring
+        return keyring
+    except Exception:
+        return None
+
 
 class PermissionManager:
     """Manage user permissions for email access and system integration"""
@@ -232,27 +251,86 @@ X-GNOME-Autostart-enabled=true
         desktop_entry_path.write_text(desktop_entry)
         os.chmod(desktop_entry_path, 0o755)
 
-    def _get_or_create_key(self):
-        """Load the local Fernet key, generating one on first use.
-        Stored outside config.json (and outside git) since anyone who reads
-        the key can decrypt every stored password."""
+    def _keyring_get(self):
+        """Return (keyring_usable, key or None)."""
+        keyring = _keyring_module()
+        if keyring is None:
+            return False, None
+        try:
+            value = keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME)
+        except Exception as e:  # e.g. keyring.errors.NoKeyringError
+            print(f"⚠️ OS keyring unavailable ({e}); using the local key file")
+            return False, None
+        return True, (value.encode() if value else None)
+
+    def _keyring_set(self, key):
+        """Store the key in the OS keyring; True only if it reads back intact."""
+        keyring = _keyring_module()
+        if keyring is None:
+            return False
+        try:
+            keyring.set_password(KEYRING_SERVICE, KEYRING_USERNAME, key.decode())
+            return keyring.get_password(KEYRING_SERVICE, KEYRING_USERNAME) == key.decode()
+        except Exception as e:
+            print(f"⚠️ Could not save the key to the OS keyring ({e}); using the local key file")
+            return False
+
+    def _read_key_file(self):
+        try:
+            return self.key_file.read_bytes().strip() or None
+        except OSError:
+            return None
+
+    def _write_key_file(self, key):
         self.config_dir.mkdir(exist_ok=True)
-        if self.key_file.exists():
-            return self.key_file.read_bytes()
-        key = Fernet.generate_key()
         self.key_file.write_bytes(key)
         os.chmod(self.key_file, 0o600)
+
+    def _get_or_create_key(self):
+        """Return the Fernet key used for new encryptions, creating it on
+        first use. Prefers the OS keyring; a key found in the old key file
+        is moved into the keyring (and the file deleted) once the keyring
+        is confirmed to hold it."""
+        if getattr(self, '_key_cache', None):
+            return self._key_cache
+
+        keyring_usable, key = self._keyring_get()
+        if not key:
+            file_key = self._read_key_file()
+            if file_key:
+                key = file_key
+                if keyring_usable and self._keyring_set(file_key):
+                    try:
+                        self.key_file.unlink()
+                        print("🔐 Moved the credential encryption key into the OS keyring")
+                    except OSError:
+                        pass  # harmless: _fernet() still accepts this key
+            else:
+                key = Fernet.generate_key()
+                if not (keyring_usable and self._keyring_set(key)):
+                    self._write_key_file(key)
+
+        self._key_cache = key
         return key
+
+    def _fernet(self):
+        """Encrypts with the current key; decrypts with it or, if a key file
+        is still around (keyring was briefly unavailable on some run), with
+        that key too, so no saved password becomes unreadable."""
+        primary = self._get_or_create_key()
+        keys = [primary]
+        file_key = self._read_key_file()
+        if file_key and file_key != primary:
+            keys.append(file_key)
+        return MultiFernet([Fernet(k) for k in keys])
 
     def encrypt_password(self, password):
         """Encrypt a password for local storage."""
-        fernet = Fernet(self._get_or_create_key())
-        return fernet.encrypt(password.encode()).decode()
+        return self._fernet().encrypt(password.encode()).decode()
 
     def decrypt_password(self, encrypted):
         """Decrypt a password previously stored via encrypt_password."""
-        fernet = Fernet(self._get_or_create_key())
-        return fernet.decrypt(encrypted.encode()).decode()
+        return self._fernet().decrypt(encrypted.encode()).decode()
     
     def check_permission(self, permission_name):
         """Check if specific permission is granted"""

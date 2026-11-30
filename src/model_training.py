@@ -17,7 +17,7 @@ warnings.filterwarnings('ignore')
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import (
-    TRAIN_TEST_SPLIT, RANDOM_STATE, MODELS_DIR,
+    TEST_SIZE, RANDOM_STATE, MODELS_DIR,
     NAIVE_BAYES_ALPHA, LOGISTIC_REGRESSION_C, SVM_C,
     RANDOM_FOREST_N_ESTIMATORS, RANDOM_FOREST_MAX_DEPTH
 )
@@ -65,9 +65,12 @@ class ModelTrainer:
         print(f"Defined {len(self.models)} models for training")
         return self.models
     
-    def split_data(self, features, labels, test_size=TRAIN_TEST_SPLIT):
+    def split_data(self, features, labels, test_size=TEST_SIZE):
         """
-        Split data into training and testing sets
+        Split data into training and testing sets. `test_size` is the
+        fraction held out for TESTING -- this used to default to
+        TRAIN_TEST_SPLIT (0.8, the training fraction), which would have
+        trained on only 20% of the data.
         """
         X_train, X_test, y_train, y_test = train_test_split(
             features, labels, test_size=test_size, 

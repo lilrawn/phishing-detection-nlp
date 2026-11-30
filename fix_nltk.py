@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """
-Fix NLTK data download issues by bypassing SSL verification
+Fix NLTK data download issues caused by a missing CA certificate bundle,
+without switching certificate verification off
 """
 import ssl
 import nltk
 import os
 
 def fix_ssl_and_download():
-    """Fix SSL and download NLTK data"""
-    # Disable SSL verification for downloads
-    try:
-        _create_unverified_https_context = ssl._create_unverified_context
-    except AttributeError:
-        pass
-    else:
-        ssl._create_default_https_context = _create_unverified_https_context
-    
+    """Make HTTPS verification work, then download NLTK data"""
+    # If this Python has no CA bundle (common with python.org builds on
+    # macOS), use certifi's. Verification stays ON either way.
+    paths = ssl.get_default_verify_paths()
+    if not (paths.cafile or paths.capath):
+        try:
+            import certifi
+            if os.path.exists(certifi.where()):
+                os.environ.setdefault('SSL_CERT_FILE', certifi.where())
+        except ImportError:
+            print("⚠️ No CA bundle found. Run: pip install certifi "
+                  "(or on macOS, 'Install Certificates.command' in your Python folder)")
+
     # Create nltk_data directory if it doesn't exist
     nltk_data_dir = os.path.expanduser('~/nltk_data')
     os.makedirs(nltk_data_dir, exist_ok=True)

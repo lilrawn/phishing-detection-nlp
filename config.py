@@ -16,8 +16,18 @@ for dir_path in [DATA_DIR, RAW_DATA_DIR, PROCESSED_DATA_DIR, MODELS_DIR, RESULTS
     os.makedirs(dir_path, exist_ok=True)
 
 # Data settings
-TRAIN_TEST_SPLIT = 0.8
+TEST_SIZE = 0.2                    # fraction of emails held out for testing
+TRAIN_TEST_SPLIT = 1 - TEST_SIZE   # fraction used for TRAINING (pass TEST_SIZE
+                                   # to train_test_split, never this)
 RANDOM_STATE = 42
+
+# SpamAssassin's spam folders (and any CSV row labelled just "spam") are
+# unsolicited bulk mail -- ads, newsletters, scams of every kind -- not
+# phishing. Labelling them "phishing" teaches the model that marketing mail
+# is an attack, and inflates test scores because spam is easier to spot than
+# targeted phishing. Off by default; set True only to reproduce the
+# original training data.
+TREAT_SPAM_AS_PHISHING = False
 
 # Feature extraction
 MAX_FEATURES = 5000
@@ -91,11 +101,37 @@ SCAM_PHRASES_FLAT = [phrase for phrases in SCAM_PHRASES.values() for phrase in p
 
 # Trusted senders: exact email addresses that should never themselves be
 # flagged as a suspicious sender (still subject to link/attachment/body
-# checks -- this only short-circuits the sender-domain check). Add your own
-# verified addresses here.
-TRUSTED_SENDERS = {
-    'liron4908@gmail.com',
-}
+# checks -- this only short-circuits the sender-domain check).
+#
+# Kept out of the source code so personal addresses aren't published with
+# the repo. Add yours either way:
+#   - one address per line in ~/.phishing_detector/trusted_senders.txt
+#     (lines starting with # are ignored), or
+#   - comma-separated in the PHISHING_DETECTOR_TRUSTED_SENDERS env variable.
+#
+# A From: address is easy to forge, so predictor.py stops treating a trusted
+# sender as vouched-for when SPF/DKIM/DMARC authentication fails (only
+# available for mail fetched over IMAP, not for browser-extension scans).
+TRUSTED_SENDERS_FILE = os.path.join(os.path.expanduser('~'), '.phishing_detector',
+                                    'trusted_senders.txt')
+
+
+def _load_trusted_senders():
+    senders = set()
+    env_value = os.environ.get('PHISHING_DETECTOR_TRUSTED_SENDERS', '')
+    senders.update(a.strip().lower() for a in env_value.split(',') if a.strip())
+    try:
+        with open(TRUSTED_SENDERS_FILE, encoding='utf-8') as f:
+            for line in f:
+                address = line.split('#', 1)[0].strip().lower()
+                if address:
+                    senders.add(address)
+    except OSError:
+        pass  # no file yet -- nothing trusted beyond the env variable
+    return frozenset(senders)
+
+
+TRUSTED_SENDERS = _load_trusted_senders()
 
 # File extensions phishing attachments commonly disguise themselves as or
 # actually are. 'executable' types run code on open; 'macro_enabled' Office

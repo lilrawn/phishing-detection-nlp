@@ -314,10 +314,11 @@ class PhishingDashboard:
         self.browser_scans = ttk.Label(card4, text="0", font=('Helvetica', 24, 'bold'), foreground=self.COLORS['info'])
         self.browser_scans.pack()
         
-        # Card 5: Accuracy
-        card5 = ttk.LabelFrame(stats_frame, text="Accuracy", padding="10")
+        # Card 5: Accuracy on emails the user has confirmed or corrected
+        # (the only real ground truth the app has). Shows "—" until then.
+        card5 = ttk.LabelFrame(stats_frame, text="Feedback Accuracy", padding="10")
         card5.grid(row=0, column=4, padx=5, sticky=(tk.W, tk.E))
-        self.accuracy = ttk.Label(card5, text="98%", font=('Helvetica', 24, 'bold'))
+        self.accuracy = ttk.Label(card5, text="—", font=('Helvetica', 24, 'bold'))
         self.accuracy.pack()
         
         # Card 6: Senders Tracked
@@ -1168,9 +1169,15 @@ class PhishingDashboard:
         self.phishing_count.config(text=str(stats['phishing']))
         self.safe_count.config(text=str(stats['legitimate']))
         
-        if stats['total_emails'] > 0:
-            accuracy = (stats['legitimate'] + stats['phishing']) / stats['total_emails'] * 100
-            self.accuracy.config(text=f"{accuracy:.1f}%")
+        # This used to be (legitimate + phishing) / total, which is always
+        # 100% because every scan is one or the other. Real accuracy needs
+        # ground truth, so measure it on emails the user has reviewed.
+        reviewed = stats.get('reviewed', 0)
+        if reviewed > 0:
+            accuracy = stats.get('reviewed_correct', 0) / reviewed * 100
+            self.accuracy.config(text=f"{accuracy:.0f}%")
+        else:
+            self.accuracy.config(text="—")
         
         self.last_scan.config(text=f"Last scan: {datetime.now().strftime('%H:%M:%S')}")
         self.root.after(5000, self.update_stats)
@@ -1216,7 +1223,15 @@ class PhishingDashboard:
         total_senders = len(self.sender_reputation)
         suspicious_senders = sum(1 for s in self.sender_reputation.values() if s['reputation'] < 30)
         browser_scans = sum(1 for data in self.email_cache.values() if data.get('source') == 'browser')
-        
+
+        reviewed = stats.get('reviewed', 0)
+        if reviewed:
+            correct = stats.get('reviewed_correct', 0)
+            accuracy_line = (f"Accuracy on reviewed emails: {correct / reviewed * 100:.0f}% "
+                             f"({correct} of {reviewed} you confirmed or corrected)")
+        else:
+            accuracy_line = "Accuracy on reviewed emails: — (mark emails right/wrong to measure it)"
+
         stats_text = (
             f"📊 Detailed Statistics\n"
             f"{'='*30}\n\n"
@@ -1224,7 +1239,8 @@ class PhishingDashboard:
             f"Phishing Detected: {stats['phishing']}\n"
             f"Safe Emails: {stats['legitimate']}\n"
             f"Browser Scans: {browser_scans}\n"
-            f"Average Confidence: {stats['avg_confidence']:.1f}%\n\n"
+            f"Average Confidence: {stats['avg_confidence']:.1f}%\n"
+            f"{accuracy_line}\n\n"
             f"Sender Statistics:\n"
             f"  • Total Senders: {total_senders}\n"
             f"  • Suspicious Senders: {suspicious_senders}\n"
