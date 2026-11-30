@@ -37,8 +37,10 @@ jobs:
           pip install -r requirements.txt
       - name: Download NLTK data
         run: python download_nltk_data.py
-      - name: Download spaCy model
-        run: python -m spacy download en_core_web_sm
+      - name: Install spaCy model
+        # Pinned: `spacy download` no longer finds a model for spaCy 3.6.1
+        # (it requests an empty version and gets HTTP 404).
+        run: pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.6.0/en_core_web_sm-3.6.0-py3-none-any.whl
       - name: Run prediction test suite
         run: python run.py --predict <<< $'test\nexit'
         shell: bash
@@ -58,8 +60,10 @@ jobs:
           pip install -r desktop_app/installers/requirements_desktop.txt
       - name: Download NLTK data
         run: python download_nltk_data.py
-      - name: Download spaCy model
-        run: python -m spacy download en_core_web_sm
+      - name: Install spaCy model
+        # Pinned: `spacy download` no longer finds a model for spaCy 3.6.1
+        # (it requests an empty version and gets HTTP 404).
+        run: pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.6.0/en_core_web_sm-3.6.0-py3-none-any.whl
       - name: Build .app and .dmg
         run: python desktop_app/installers/setup_macos.py
       - name: Launch and verify it doesn't crash or self-spawn
@@ -93,8 +97,10 @@ jobs:
           pip install -r desktop_app/installers/requirements_desktop.txt
       - name: Download NLTK data
         run: python download_nltk_data.py
-      - name: Download spaCy model
-        run: python -m spacy download en_core_web_sm
+      - name: Install spaCy model
+        # Pinned: `spacy download` no longer finds a model for spaCy 3.6.1
+        # (it requests an empty version and gets HTTP 404).
+        run: pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.6.0/en_core_web_sm-3.6.0-py3-none-any.whl
       - name: Build
         run: python desktop_app/installers/setup_windows.py
       - name: Launch and verify it doesn't crash or self-spawn
@@ -132,8 +138,10 @@ jobs:
           pip install -r desktop_app/installers/requirements_desktop.txt
       - name: Download NLTK data
         run: python download_nltk_data.py
-      - name: Download spaCy model
-        run: python -m spacy download en_core_web_sm
+      - name: Install spaCy model
+        # Pinned: `spacy download` no longer finds a model for spaCy 3.6.1
+        # (it requests an empty version and gets HTTP 404).
+        run: pip install https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.6.0/en_core_web_sm-3.6.0-py3-none-any.whl
       - name: Build
         run: xvfb-run -a python desktop_app/installers/setup_linux.py
       - name: Launch and verify it doesn't crash or self-spawn
