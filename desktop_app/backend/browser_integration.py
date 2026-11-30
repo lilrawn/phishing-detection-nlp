@@ -92,8 +92,9 @@ class BrowserIntegrationServer:
             def _send_cors_headers(self):
                 # Echo back only an allowed extension origin, never '*'.
                 origin = self.headers.get('Origin')
-                if origin and origin_allowed(origin):
-                    self.send_header('Access-Control-Allow-Origin', origin)
+                safe_origin = origin.replace('\r', '').replace('\n', '') if origin else None
+                if safe_origin and origin_allowed(safe_origin):
+                    self.send_header('Access-Control-Allow-Origin', safe_origin)
                     self.send_header('Vary', 'Origin')
                 self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
                 self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With')
