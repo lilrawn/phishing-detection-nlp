@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# The code prints emoji in its status messages. On Windows, Python writes
+# piped output as cp1252, which can't encode them, so run.py crashed with
+# UnicodeEncodeError before testing anything. UTF-8 mode fixes that on every OS.
+env:
+  PYTHONUTF8: '1'
+
 jobs:
   detection-logic:
     strategy:
