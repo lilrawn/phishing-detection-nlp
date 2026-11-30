@@ -5,12 +5,45 @@ Supports Mail-SpamAssassin, email_text.csv, and Nazario_5.csv
 import pandas as pd
 import numpy as np
 import os
+import re
 import sys
 import glob
+import email
+from email import policy
 from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from config import RAW_DATA_DIR, PROCESSED_DATA_DIR, RANDOM_STATE
+from config import RAW_DATA_DIR, PROCESSED_DATA_DIR, RANDOM_STATE, TREAT_SPAM_AS_PHISHING
+
+# Exact label values accepted from the CSV datasets (after lower-casing and
+# turning '_'/'-' into spaces). Exact matches, not substrings: the old
+# substring test mapped "not phishing" and "non-spam" to phishing, and any
+# label containing a "1" (e.g. "10") too.
+PHISHING_LABELS = {'phishing', 'phish', 'phishing email', '1', '1.0', 'true', 'yes',
+                   'malicious', 'bad'}
+LEGITIMATE_LABELS = {'legitimate', 'legit', 'ham', 'safe', 'safe email', '0', '0.0',
+                     'false', 'no', 'good', 'benign', 'not phishing', 'non phishing',
+                     'not spam', 'non spam'}
+SPAM_LABELS = {'spam', 'spam email'}
+
+
+def extract_body(raw_message):
+    """Return just the body of a raw RFC 822 email, headers stripped.
+
+    SpamAssassin files are complete messages (Received:, X-Spam-*, etc.)
+    while the CSV datasets hold bodies only. Training on the raw files let
+    the model learn "has mail headers" as a shortcut for which dataset an
+    email came from, instead of what phishing looks like."""
+    try:
+        msg = email.message_from_string(raw_message, policy=policy.default)
+        part = msg.get_body(preferencelist=('plain', 'html'))
+        if part is not None:
+            return part.get_content()
+    except Exception:
+        pass  # malformed message or unknown charset -- fall back below
+    # Fallback: headers end at the first blank line.
+    pieces = re.split(r'\r?\n\r?\n', raw_message, maxsplit=1)
+    return pieces[1] if len(pieces) == 2 else raw_message
 
 class DataCollector:
     """
@@ -52,60 +85,49 @@ class DataCollector:
         spam_dirs = ['spam', 'spam_2', 'spam_20030228', 'spam_20050311']
         ham_dirs = ['ham', 'ham_2', 'easy_ham', 'easy_ham_2', 'hard_ham']
     
-        # Count emails
-        spam_count = 0
-        ham_count = 0
-    
-        # Process spam
-        for spam_dir in spam_dirs:
-            full_path = os.path.join(corpus_dir, spam_dir)
-            if os.path.isdir(full_path):
-                files = [f for f in os.listdir(full_path) 
-                        if os.path.isfile(os.path.join(full_path, f)) and not f.startswith('.')]
-                print(f"  Found {len(files)} files in {spam_dir}")
-            
+        # Spam is not phishing -- see config.TREAT_SPAM_AS_PHISHING.
+        folder_groups = [(ham_dirs, 'legitimate')]
+        if TREAT_SPAM_AS_PHISHING:
+            folder_groups.insert(0, (spam_dirs, 'phishing'))
+        else:
+            print("  ℹ️  Skipping SpamAssassin spam folders: spam isn't phishing "
+                  "(config.TREAT_SPAM_AS_PHISHING is False)")
+
+        counts = {'phishing': 0, 'legitimate': 0}
+        for folder_names, label in folder_groups:
+            for folder_name in folder_names:
+                full_path = os.path.join(corpus_dir, folder_name)
+                if not os.path.isdir(full_path):
+                    continue
+                files = sorted(f for f in os.listdir(full_path)
+                               if os.path.isfile(os.path.join(full_path, f)) and not f.startswith('.'))
+                print(f"  Found {len(files)} files in {folder_name}")
+
                 for filename in files[:200]:  # Limit to 200 per directory to avoid overload
                     file_path = os.path.join(full_path, filename)
                     try:
                         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
                             content = f.read()
-                            if len(content.strip()) > 100:  # Skip very short files
-                                emails.append(content)
-                                labels.append('phishing')
-                                spam_count += 1
-                    except Exception as e:
+                    except OSError:
                         continue
-    
-        # Process ham
-        for ham_dir in ham_dirs:
-            full_path = os.path.join(corpus_dir, ham_dir)
-            if os.path.isdir(full_path):
-                files = [f for f in os.listdir(full_path) 
-                        if os.path.isfile(os.path.join(full_path, f)) and not f.startswith('.')]
-                print(f"  Found {len(files)} files in {ham_dir}")
-            
-                for filename in files[:200]:  # Limit to 200 per directory
-                    file_path = os.path.join(full_path, filename)
-                    try:
-                        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                            content = f.read()
-                            if len(content.strip()) > 100:
-                                emails.append(content)
-                                labels.append('legitimate')
-                                ham_count += 1
-                    except Exception as e:
+                    if len(content.strip()) <= 100:  # Skip very short files
                         continue
-    
+                    body = extract_body(content)
+                    if body.strip():
+                        emails.append(body)
+                        labels.append(label)
+                        counts[label] += 1
+
         df = pd.DataFrame({
             'text': emails,
             'label': labels,
             'source': 'spamassassin'
         })
-    
-        print(f"  ✅ Loaded {len(df)} emails from SpamAssassin corpus")
-        print(f"     - Phishing: {spam_count}")
-        print(f"     - Legitimate: {ham_count}")
-    
+
+        print(f"  ✅ Loaded {len(df)} emails from SpamAssassin corpus (bodies only, headers stripped)")
+        print(f"     - Phishing: {counts['phishing']}")
+        print(f"     - Legitimate: {counts['legitimate']}")
+
         return df
     
     def read_email_text_csv(self):
@@ -153,9 +175,9 @@ class DataCollector:
             
             # Convert various label formats to 'phishing'/'legitimate'
             df['label'] = df['label'].apply(self._standardize_label)
-            
+
             # Keep only relevant rows
-            df = df[df['label'].isin(['phishing', 'legitimate'])].copy()
+            df = self._keep_known_labels(df, 'email_text.csv')
             df['source'] = 'email_text_csv'
             
             # Keep only needed columns
@@ -226,11 +248,14 @@ class DataCollector:
             if label_col:
                 df['label'] = df[label_col].astype(str).str.lower()
                 df['label'] = df['label'].apply(self._standardize_label)
+                # Previously unrecognised labels went through unfiltered and
+                # were later encoded as legitimate (label != 'phishing').
+                df = self._keep_known_labels(df, 'Nazario_5.csv')
             else:
                 # If no label column, assume all are phishing (Nazario is phishing dataset)
                 print("  ℹ️  No label column found, assuming all are phishing")
                 df['label'] = 'phishing'
-            
+
             df['source'] = 'nazario'
             df = df[['text', 'label', 'source']]
             
@@ -246,20 +271,34 @@ class DataCollector:
     
     def _standardize_label(self, label_str):
         """
-        Convert various label formats to 'phishing' or 'legitimate'
+        Convert various label formats to 'phishing' or 'legitimate'.
+        Anything else is returned normalised and dropped later by
+        _keep_known_labels (which reports what it dropped).
         """
-        label = str(label_str).lower().strip()
-        
-        # Phishing indicators
-        if any(x in label for x in ['phish', 'spam', '1', 'true', 'yes', 'bad', 'malicious']):
+        label = ' '.join(str(label_str).lower().replace('_', ' ').replace('-', ' ').split())
+
+        if label in PHISHING_LABELS:
             return 'phishing'
-        
-        # Legitimate indicators
-        if any(x in label for x in ['legit', 'ham', '0', 'false', 'no', 'good', 'benign', 'safe']):
+        if label in LEGITIMATE_LABELS:
             return 'legitimate'
-        
-        # If can't determine, return as is (will be filtered later)
+        if label in SPAM_LABELS:
+            return 'phishing' if TREAT_SPAM_AS_PHISHING else 'spam'
         return label
+
+    @staticmethod
+    def _keep_known_labels(df, source_name):
+        """Drop rows whose label isn't exactly 'phishing' or 'legitimate',
+        and say how many were dropped and why, so a dataset whose labels
+        weren't understood can't silently shrink or skew the training set."""
+        known = df['label'].isin(['phishing', 'legitimate'])
+        if not known.all():
+            dropped = df.loc[~known, 'label'].value_counts()
+            print(f"  ⚠️  {source_name}: dropped {int(dropped.sum())} rows with other labels: "
+                  f"{dict(dropped.head(5))}")
+            if 'spam' in dropped.index:
+                print("     ('spam' rows are skipped because spam isn't phishing -- "
+                      "see config.TREAT_SPAM_AS_PHISHING)")
+        return df[known].copy()
     
     def load_and_combine_datasets(self):
         """
@@ -357,6 +396,8 @@ class DataCollector:
             # Check if file is not empty
             if os.path.getsize(combined_path) > 0:
                 print(f"Loading existing combined dataset from: {combined_path}")
+                print("   (delete this file to rebuild it after changing data_collection.py "
+                      "or config.TREAT_SPAM_AS_PHISHING)")
                 try:
                     df = pd.read_csv(combined_path)
                     print(f"✅ Loaded {len(df)} emails from existing dataset")

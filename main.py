@@ -15,7 +15,11 @@ from src.data_collection import DataCollector
 from src.preprocessing import DataPreprocessor
 from src.feature_extraction import FeatureExtractor
 from src.evaluation import ModelEvaluator
-from config import RESULTS_DIR, MODELS_DIR
+from config import (
+    RESULTS_DIR, MODELS_DIR, TEST_SIZE, RANDOM_STATE,
+    NAIVE_BAYES_ALPHA, LOGISTIC_REGRESSION_C, SVM_C,
+    RANDOM_FOREST_N_ESTIMATORS, RANDOM_FOREST_MAX_DEPTH,
+)
 
 
 def setup_environment():
@@ -60,9 +64,9 @@ def train_pipeline():
     # Step 1b: Fold in user-corrected feedback -- the whole point of
     # marking a prediction wrong in the dashboard is that the next
     # retrain should actually learn from it, not just log it. Only pulls
-    # in emails the database has ground truth for: unlabeled scans the
-    # user never corrected (label IS NULL, corrected_label IS NULL in
-    # export_for_training's terms) are silently excluded, same as before.
+    # in emails a user confirmed or corrected (corrected_label set);
+    # scans nobody reviewed are excluded, so the model is never retrained
+    # on its own guesses.
     from src.database import db as _feedback_db
     feedback_df = _feedback_db.export_for_training(limit=10000)
     if not feedback_df.empty:
@@ -95,7 +99,7 @@ def train_pipeline():
     # Split BEFORE fitting vectorizer or scaler
     texts_train, texts_test, numeric_train, numeric_test, y_train, y_test = train_test_split(
         texts, numeric_features, y,
-        test_size=0.2, random_state=42, stratify=y
+        test_size=TEST_SIZE, random_state=RANDOM_STATE, stratify=y
     )
     
     print(f"   Training set size: {len(texts_train)} samples")
@@ -137,7 +141,9 @@ def train_pipeline():
     
     # 1. Naive Bayes - ONLY uses TF-IDF (non-negative)
     print("\n📊 Training Naive Bayes...")
-    nb_model = MultinomialNB(alpha=1.0)
+    # Hyperparameters come from config.py (same values as before), so the
+    # numbers there are the ones actually used.
+    nb_model = MultinomialNB(alpha=NAIVE_BAYES_ALPHA)
     nb_model.fit(X_train_tfidf, y_train)
     y_pred_nb = nb_model.predict(X_test_tfidf)
     
@@ -156,7 +162,8 @@ def train_pipeline():
      
     # 2. Logistic Regression - uses combined features
     print("\n📊 Training Logistic Regression...")
-    lr_model = LogisticRegression(C=1.0, max_iter=1000, random_state=42, class_weight='balanced')
+    lr_model = LogisticRegression(C=LOGISTIC_REGRESSION_C, max_iter=1000, random_state=RANDOM_STATE,
+                                  class_weight='balanced')
     lr_model.fit(X_train_combined, y_train)
     y_pred_lr = lr_model.predict(X_test_combined)
     
@@ -175,7 +182,8 @@ def train_pipeline():
     
     # 3. SVM - uses combined features
     print("\n📊 Training SVM...")
-    svm_model = SVC(C=1.0, kernel='linear', probability=True, random_state=42, class_weight='balanced')
+    svm_model = SVC(C=SVM_C, kernel='linear', probability=True, random_state=RANDOM_STATE,
+                    class_weight='balanced')
     svm_model.fit(X_train_combined, y_train)
     y_pred_svm = svm_model.predict(X_test_combined)
     
@@ -194,7 +202,9 @@ def train_pipeline():
     
     # 4. Random Forest - uses combined features
     print("\n📊 Training Random Forest...")
-    rf_model = RandomForestClassifier(n_estimators=100, max_depth=10, random_state=42, class_weight='balanced', n_jobs=-1)
+    rf_model = RandomForestClassifier(n_estimators=RANDOM_FOREST_N_ESTIMATORS,
+                                      max_depth=RANDOM_FOREST_MAX_DEPTH, random_state=RANDOM_STATE,
+                                      class_weight='balanced', n_jobs=-1)
     rf_model.fit(X_train_combined, y_train)
     y_pred_rf = rf_model.predict(X_test_combined)
     

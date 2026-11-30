@@ -167,7 +167,8 @@ class PhishingPredictor:
 
     def _build_features(self, processed):
         """TF-IDF + the 8 engineered numeric features, combined -- matches the
-        2008-feature width the saved model was trained on."""
+        feature width the saved model was trained on (vectorizer vocabulary,
+        up to config.MAX_FEATURES, plus 8)."""
         tfidf = self.vectorizer.transform([processed['cleaned_text']])
         numeric = np.array([[processed.get(k, 0) for k in NUMERIC_FEATURE_KEYS]])
         if self.scaler is not None:
@@ -631,6 +632,11 @@ class PhishingPredictor:
             if auth_result['suspicious']:
                 score += 25
                 reasons.append(auth_result['reason'])
+                # Failed authentication means the From: address can't be
+                # believed, so whatever check_sender concluded from it --
+                # including a TRUSTED_SENDERS match on a forged address --
+                # no longer vouches for the message.
+                sender_trusted = False
             else:
                 # A clean SPF+DKIM+DMARC pass is real evidence, but not a
                 # get-out-of-jail card -- a compromised legitimate account

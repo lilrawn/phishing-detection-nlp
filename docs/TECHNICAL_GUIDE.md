@@ -146,7 +146,8 @@ phishing_detection/
 │   │   ├── browser_detector.py  Finds installed browsers, opens their extensions
 │   │   │                        page, for the "Connect Your Browser" flow
 │   │   ├── permission_manager.py  Local config (~/.phishing_detector/config.json),
-│   │   │                        Gmail credential encryption (Fernet), autostart
+│   │   │                        Gmail credential encryption (Fernet, key kept
+│   │   │                        in the OS keyring when available), autostart
 │   │   │                        setup per OS (launchd/registry/XDG)
 │   │   ├── gemini_analyzer.py   Optional: Gemini API-based analysis (needs
 │   │   │                        GEMINI_API_KEY env var; degrades gracefully
@@ -241,6 +242,8 @@ Earlier in this project's life there were five separate predictor implementation
 
 **Flow:** `content.js` (injected into `mail.google.com`) scrapes the open email's sender/subject/body/links via DOM queries, sends it to `background.js` via `chrome.runtime.sendMessage`. `background.js` POSTs it to `http://localhost:9877/api/notification` (heartbeats every 30s, retries every 10s if disconnected). `browser_integration.py`'s HTTP server scores it synchronously and returns the result in the HTTP response body; `background.js` relays that back to the originating tab via `chrome.tabs.sendMessage`, where `content.js` renders the popup.
 
+**Who can call the local API:** the server only accepts requests whose `Origin` is a browser extension (`chrome-extension://…` or `moz-extension://…`) or that carry no `Origin` at all (local tools such as the dashboard or `curl`), and whose `Host` is `localhost`/`127.0.0.1`. Anything else gets `403`. Otherwise any website you visit could POST fake scans into your dashboard and database: CORS only stops a page from *reading* the response, not from sending the request.
+
 Safari isn't included — it requires converting the extension via Xcode into a signed macOS app, needing a paid Apple Developer account and a GUI build step that can't be automated from source.
 
 ---
@@ -273,7 +276,7 @@ Building a distributable package: `python build.py` (auto-detects the current OS
 
 ## 8. Reading the GUI (for anyone extending it)
 
-- **Stat cards** (top of the dashboard): total scanned, phishing found, legitimate, accuracy, senders tracked, extensions connected — all pulled live from `src/database.py`'s `get_statistics()` on a 5-second timer.
+- **Stat cards** (top of the dashboard): total scanned, phishing found, legitimate, feedback accuracy, senders tracked, extensions connected — all pulled live from `src/database.py`'s `get_statistics()` on a 5-second timer. **Feedback accuracy** is the share of emails you've marked right/wrong that the model got right; it shows "—" until you've reviewed at least one.
 - **Recent Emails table**: every scan, newest first. Columns: Time, Type, Source, From, Subject, Confidence, **Why Flagged** (a one-line reason summary — double-click a row for the full list).
 - **Menu → Permissions**: grant Gmail/browser access, the "Connect Your Browser" guided setup, background-running toggle.
 - **Menu → View**: statistics, full history (searchable/filterable by date), sender reputation, clear log.

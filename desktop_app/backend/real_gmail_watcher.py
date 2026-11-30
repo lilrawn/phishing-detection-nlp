@@ -112,9 +112,10 @@ class RealGmailWatcher(threading.Thread):
         except InvalidToken:
             raise GmailCredentialError(
                 "Saved password could not be decrypted -- the encryption key on this machine "
-                "doesn't match the one it was originally saved with (this happens if "
-                "~/.phishing_detector/.key was regenerated, deleted, or the config was copied "
-                "from a different machine/account). Remove and re-add this account in Settings; "
+                "doesn't match the one it was originally saved with (this happens if the key "
+                "-- kept in the OS keyring, or in ~/.phishing_detector/.key where no keyring is "
+                "available -- was regenerated or deleted, or the config was copied from a "
+                "different machine/account). Remove and re-add this account in Settings; "
                 "there's no way to recover the original password from here.")
 
         if len(password) != GMAIL_APP_PASSWORD_LENGTH:
