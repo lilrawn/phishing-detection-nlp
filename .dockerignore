@@ -1,0 +1,34 @@
+# Keep secrets, local data and build output out of the image.
+.env
+.env.*
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+data/
+results/
+
+.git
+.github
+.vscode
+.idea
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+**/._*
+
+dist/
+.build_tmp/
+desktop_app/build/
+desktop_app/dist/
+desktop_app/Output/
+desktop_app/*.spec
+
+# Not used by the service in the container
+browser_extensions/
+notebooks/
+docs/
+*.pptx
+Dockerfile
+compose.yaml
+.dockerignore

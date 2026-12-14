@@ -7,7 +7,10 @@ import json
 from datetime import datetime
 import pandas as pd
 
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'phishing.db')
+# Next to the code by default. PHISHING_DB_PATH moves it, e.g. the Docker
+# image keeps it in /data so the scan history outlives the container.
+DB_PATH = (os.environ.get('PHISHING_DB_PATH')
+           or os.path.join(os.path.dirname(os.path.dirname(__file__)), 'phishing.db'))
 
 class EmailDatabase:
     """Store and retrieve emails with predictions"""

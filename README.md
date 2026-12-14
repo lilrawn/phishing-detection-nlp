@@ -93,6 +93,42 @@ By default the app runs with its dashboard open. To have it start automatically 
 
 ---
 
+## Run with Docker
+
+Docker runs the detection engine and the local API (port 9877) that the browser extension talks to, with Python and every library already inside. The dashboard window isn't included, because a container has no screen: use the installed app above for that.
+
+**You need** [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows or macOS) or Docker Engine (Linux), and a copy of this repository:
+
+```
+git clone https://github.com/lilrawn/phishing-detection-nlp.git
+cd phishing-detection-nlp
+```
+
+**Start the service** (the first build takes a few minutes):
+
+```
+docker compose up -d --build
+```
+
+Open http://localhost:9877/api/health in a browser: `"status": "running"` means it's up. Then load the browser extension by hand: open your browser's extensions page, turn on **Developer Mode**, click **Load unpacked** and choose your browser's folder in `browser_extensions/` (Firefox: `about:debugging` → **This Firefox** → **Load Temporary Add-on** → that folder's `manifest.json`). It connects to the container the same way it connects to the app. Scan history and settings are kept in the `phishing-data` volume.
+
+**Try the scanner** in the terminal (type `test` to run the built-in examples, `exit` to leave):
+
+```
+docker compose run --rm phishing-detector python run.py --predict
+```
+
+**Stop it** with `docker compose down`. Add `-v` to also delete the saved scan history.
+
+Good to know:
+
+- **It stays on your computer.** `compose.yaml` publishes port 9877 on 127.0.0.1 only. If you use `docker run` instead, keep `-p 127.0.0.1:9877:9877`, because a bare `-p 9877:9877` opens the API to your whole network.
+- **AI screening (optional):** put `GEMINI_API_KEY=your-key` in a file named `.env` next to `compose.yaml`. That file is never added to the image or to git.
+- **Gmail checking** isn't available in the container: the Gmail sign-in is set up in the dashboard window.
+- **Retraining:** the datasets aren't in this repository. Put them in `data/raw/`, then run `docker compose run --rm -v ./data:/app/data -v ./models:/app/models phishing-detector python run.py --train`, so the new models are saved to your `models/` folder.
+
+---
+
 ## For developers
 
 This README is written for people installing the packaged app. If you're working on the source code, training the model, or want a full technical breakdown of the architecture — every module, how the ML pipeline works, and how to run everything from source — see [docs/TECHNICAL_GUIDE.md](docs/TECHNICAL_GUIDE.md).

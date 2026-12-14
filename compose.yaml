@@ -1,0 +1,23 @@
+# Start:   docker compose up -d --build
+# Check:   http://localhost:9877/api/health
+# Scanner: docker compose run --rm phishing-detector python run.py --predict
+# Stop:    docker compose down
+services:
+  phishing-detector:
+    build: .
+    image: phishing-detector
+    ports:
+      # 127.0.0.1 keeps the API on this computer. A bare "9877:9877" would
+      # also open it to every device on your network.
+      - "127.0.0.1:9877:9877"
+    volumes:
+      - phishing-data:/data   # scan history, settings and caches
+    env_file:
+      # Optional: put GEMINI_API_KEY=... in a .env file next to this one to
+      # turn on AI screening. .env is listed in .gitignore and .dockerignore.
+      - path: .env
+        required: false
+    restart: unless-stopped
+
+volumes:
+  phishing-data:

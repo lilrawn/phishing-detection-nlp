@@ -1,6 +1,7 @@
 """
 Browser integration server for desktop app
 """
+import os
 import threading
 import json
 import http.server
@@ -66,6 +67,12 @@ class BrowserIntegrationServer:
         self.callback = callback
         self.running = False
         self.http_port = 9877
+        # The address the API listens on: this machine only, by default.
+        # The Docker image sets PHISHING_API_BIND=0.0.0.0, because a
+        # container's own "localhost" can't be reached from outside it.
+        # Docker then publishes the port on 127.0.0.1 only (see compose.yaml),
+        # so the API still isn't reachable from the network.
+        self.bind_host = os.environ.get('PHISHING_API_BIND', 'localhost')
         self.server = None
         self.connected_extensions = {}
         self.last_heartbeat = {}
@@ -226,7 +233,7 @@ class BrowserIntegrationServer:
             daemon_threads = True
 
         try:
-            self.server = ThreadedTCPServer(("localhost", self.http_port), Handler)
+            self.server = ThreadedTCPServer((self.bind_host, self.http_port), Handler)
             self.server.timeout = 1
             self.server.integration_server = self
             

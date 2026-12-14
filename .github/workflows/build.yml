@@ -166,3 +166,51 @@ jobs:
           path: |
             desktop_app/dist/PhishingDetector
             desktop_app/install.sh
+
+  docker:
+    # The Docker image (Dockerfile, compose.yaml). Doesn't wait for the
+    # detection-logic jobs, so a slow macOS queue can't hold it up.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t phishing-detector .
+      - name: Run the prediction test suite in a container
+        shell: bash
+        run: docker run --rm -i phishing-detector python run.py --predict <<< $'test\nexit'
+      - name: Start the API the way compose.yaml does, and wait for it
+        run: |
+          docker run -d --name api -p 127.0.0.1:9877:9877 phishing-detector
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:9877/api/health; then echo; exit 0; fi
+            sleep 2
+          done
+          echo "The API did not answer within 2 minutes"
+          exit 1
+      - name: Scan an email through the API, as the browser extension does
+        run: |
+          cat > email.json <<'EOF'
+          {"type": "scan_email", "emailId": "ci-1", "sender": "security@paypa1-alerts.com",
+           "subject": "Your account has been suspended",
+           "emailContent": "URGENT: your PayPal account has been suspended. Verify your password immediately at http://paypa1-secure-login.com/verify or your account will be closed."}
+          EOF
+          curl -fsS -X POST http://localhost:9877/api/notification \
+            -H 'Content-Type: application/json' -H 'Origin: chrome-extension://ci-test' \
+            --data @email.json -o result.json
+          python3 - <<'EOF'
+          import json
+          result = json.load(open('result.json')).get('result') or {}
+          assert 'classification' in result and 'error' not in result, result
+          print('classification:', result['classification'], '| confidence:', result.get('confidence'))
+          EOF
+      - name: Requests from web pages or other host names are refused
+        run: |
+          web_page=$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://evil.example' http://localhost:9877/api/health)
+          other_host=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://localhost:9877/api/health)
+          echo "web page origin: $web_page, other host name: $other_host"
+          test "$web_page" = 403 && test "$other_host" = 403
+      - name: Scan history is saved in /data
+        run: docker exec api python -c "import os; p = '/data/phishing.db'; assert os.path.getsize(p) > 0; print(p, os.path.getsize(p), 'bytes')"
+      - name: Container log
+        if: always()
+        run: docker logs api || true
