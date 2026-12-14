@@ -42,6 +42,15 @@ ALLOWED_HOSTS = {'localhost', '127.0.0.1', '[::1]'}
 MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MB is far more than any email body
 
 
+def _json_default(value):
+    """json.dumps fallback. Prediction results contain numpy values such as
+    numpy.bool_, which the json module can't write; without this, every
+    scan_email response failed and the extension never got its result."""
+    if hasattr(value, 'tolist'):  # numpy scalars and arrays
+        return value.tolist()
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+
+
 def origin_allowed(origin):
     if origin is None:
         return True
@@ -152,7 +161,7 @@ class BrowserIntegrationServer:
                             self.send_response(200)
                             self._send_cors_headers()
                             self.end_headers()
-                            self.wfile.write(json.dumps(response_data).encode())
+                            self.wfile.write(json.dumps(response_data, default=_json_default).encode())
                         else:
                             self.send_response(400)
                             self._send_cors_headers()

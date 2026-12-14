@@ -62,7 +62,13 @@ def download_nltk_data():
             else:
                 resource_path = f'tokenizers/{package}'
             
-            nltk.data.find(resource_path)
+            try:
+                nltk.data.find(resource_path)
+            except LookupError:
+                # nltk.download leaves some packages zipped (wordnet.zip),
+                # which NLTK reads fine but the plain path above doesn't
+                # match, so the package was downloaded again on every start.
+                nltk.data.find(resource_path + '.zip')
         except LookupError:
             print(f"Downloading {package}...")
             try:

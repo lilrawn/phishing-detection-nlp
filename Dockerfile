@@ -31,9 +31,11 @@ RUN pip install -r requirements.txt \
         cryptography==50.0.0 python-whois==0.9.6 tldextract==5.3.2
 
 # NLTK data goes in a system-wide folder NLTK searches by default, so the app
-# needn't download it at start-up and the non-root user below can read it.
+# needn't download it at start-up. The downloader leaves wordnet.zip readable
+# by root only, so open the folder up for the non-root user below.
 RUN python -m nltk.downloader -d /usr/local/share/nltk_data \
-        stopwords punkt punkt_tab wordnet
+        stopwords punkt punkt_tab wordnet \
+    && chmod -R a+rX /usr/local/share/nltk_data
 
 # Run as an ordinary user, not root. Its home is /data, so the scan history,
 # the settings folder (~/.phishing_detector) and caches all live in /data,
