@@ -14,8 +14,12 @@ ENV PYTHONUTF8=1 \
 WORKDIR /app
 
 # desktop_app/backend/permission_manager.py imports tkinter even when no
-# window is shown, so stop here with a clear error if it's missing.
-RUN python -c "import tkinter"
+# window is shown. The slim image has Python's tkinter module but not the Tk
+# library it loads, so add that, then check the import works.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libtk8.6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -c "import tkinter"
 
 # Dependencies first, so editing the code doesn't redo this slow step.
 # The extras are what the background service uses from the desktop list
